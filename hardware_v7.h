@@ -90,8 +90,19 @@ static inline void timer_baixo_nivel_stop(void) {
 }
 
 // ============================================================
-// MOTOR DE ÁUDIO PWM (BUZZER PASSIVO - GPIO21)
+// MOTOR DE ÁUDIO PWM COM CONTROLE DE VOLUME (GPIO21)
 // ============================================================
+static uint8_t buzzer_volume_atual = 80; // Volume padrão inicial: 80%
+
+static inline void buzzer_set_volume(uint8_t volume_percent) {
+    if (volume_percent > 100) volume_percent = 100;
+    buzzer_volume_atual = volume_percent;
+}
+
+static inline uint8_t buzzer_get_volume(void) {
+    return buzzer_volume_atual;
+}
+
 static inline void buzzer_init_pwm(void) {
     gpio_set_function(BUZZER_PIN, GPIO_FUNC_PWM);
     uint slice_num = pwm_gpio_to_slice_num(BUZZER_PIN);
@@ -100,18 +111,22 @@ static inline void buzzer_init_pwm(void) {
 
 static inline void buzzer_tocar_nota(uint32_t freq_hz) {
     uint slice_num = pwm_gpio_to_slice_num(BUZZER_PIN);
-    if (freq_hz == 0) {
+    if (freq_hz == 0 || buzzer_volume_atual == 0) {
         pwm_set_enabled(slice_num, false);
         return;
     }
-    // Clock padrão do RP2040 = 125 MHz. Divisor 125.0f -> 1 MHz (1 us por contagem)
+    // Clock padrão do RP2040 = 125 MHz. Divisor -> 1 MHz (1 us por contagem)
     uint32_t clock_sys = clock_get_hz(clk_sys);
     float clkdiv = (float)clock_sys / 1000000.0f;
     uint32_t wrap = (1000000u / freq_hz) - 1u;
 
+    // 50% de duty cycle (wrap / 2) equivale a 100% da potência acústica do buzzer
+    uint32_t level = (wrap * buzzer_volume_atual) / 200u;
+    if (level == 0 && buzzer_volume_atual > 0) level = 1;
+
     pwm_set_clkdiv(slice_num, clkdiv);
     pwm_set_wrap(slice_num, wrap);
-    pwm_set_chan_level(slice_num, pwm_gpio_to_channel(BUZZER_PIN), wrap / 2); // 50% duty cycle
+    pwm_set_chan_level(slice_num, pwm_gpio_to_channel(BUZZER_PIN), level);
     pwm_set_enabled(slice_num, true);
 }
 

@@ -12,20 +12,32 @@
 #include "recorde_flash.h"
 #include "musicas.h"
 
+
+
 // Estados da Máquina de Estados Finitos (MEF)
 #define ESTADO_TELA_INICIAL     0
-#define ESTADO_SELECAO_FASE     1
-#define ESTADO_TELA_LOAD        2
-#define ESTADO_TELA_JOGO        3
-#define ESTADO_TELA_PONTUACAO   4
+#define ESTADO_MENU_PRINCIPAL   1
+#define ESTADO_OPCOES           2
+#define ESTADO_SELECAO_FASE     3
+#define ESTADO_TELA_LOAD        4
+#define ESTADO_TELA_JOGO        5
+#define ESTADO_TELA_PONTUACAO   6
 
 volatile int estado_mef = ESTADO_TELA_INICIAL;
 int pontuacao = 0;
 int recorde = 0;
 bool novo_recorde = false;
 
+// Variáveis de Menu, Modo de Jogo e Fases
+#define TOTAL_ITENS_MENU 3
+const char *itens_menu[TOTAL_ITENS_MENU] = {
+    "MODO NORMAL",
+    "MODO SANDBOX",
+    "OPCOES"
+};
+int menu_selecionado = 0;
+bool modo_sandbox = false;
 int fase_selecionada = 0;
-
 
 // Posições X das 4 cordas verticais na tela de 128x128
 const int corda_x[4] = {20, 48, 76, 104};
@@ -39,14 +51,63 @@ const uint touch_pins[4] = {TOUCH_CH1_PIN, TOUCH_CH2_PIN, TOUCH_CH3_PIN, TOUCH_C
 // ============================================================
 // TELAS DO JOGO
 // ============================================================
-void desenhar_tela_inicial(void) {
+void desenhar_tela_inicial(bool exibir_texto) {
     sh1107_clear();
-    sh1107_draw_string(28, 14, "GUITAR DOG", 1);
-    sh1107_draw_hline(20, 108, 26, 1);
+    sh1107_draw_bitmap(0, 0, epd_bitmap_image, 128, 128);
 
-    sh1107_draw_string(28, 48, "APERTE BOTAO", 1);
-    sh1107_draw_string(22, 62, "A, B, C OU TOUCH", 1);
-    sh1107_draw_string(26, 84, "PARA INICIAR", 1);
+    if (exibir_texto) {
+        // Limpa uma faixa na base para destacar o aviso piscante sobre o fundo
+        sh1107_fill_rect(4, 114, 120, 12, 0);
+        sh1107_draw_string(7, 116, "APERTE P- CONTINUAR", 1);
+    }
+    sh1107_show();
+}
+
+void desenhar_menu_principal(void) {
+    sh1107_clear();
+    sh1107_draw_string(34, 10, "GUITAR DOG", 1);
+    sh1107_draw_hline(14, 114, 24, 1);
+
+    for (int i = 0; i < TOTAL_ITENS_MENU; i++) {
+        int y = 42 + (i * 24);
+        sh1107_draw_string(20, y, itens_menu[i], 1);
+
+        if (i == menu_selecionado) {
+            sh1107_draw_hline(18, 110, y + 10, 1);
+        }
+    }
+
+    sh1107_draw_string(12, 114, "USE JOYSTICK / BTN", 1);
+    sh1107_show();
+}
+
+void desenhar_tela_opcoes(uint8_t vol_temp, int foco_opcoes) {
+    sh1107_clear();
+    sh1107_draw_string(46, 10, "OPCOES", 1);
+    sh1107_draw_hline(14, 114, 24, 1);
+
+    // Exibição do Volume e Barra Horizontal (100 pixels de largura interna)
+    char txt_vol[24];
+    sprintf(txt_vol, "VOLUME BUZZER: %d%%", vol_temp);
+    sh1107_draw_string(10, 38, txt_vol, 1);
+
+    sh1107_draw_rect(12, 52, 104, 14, 1);
+    if (vol_temp > 0) {
+        sh1107_fill_rect(14, 54, vol_temp, 10, 1);
+    }
+
+    // Sublinha a barra se o foco estiver no ajuste de volume (foco_opcoes == 0)
+    if (foco_opcoes == 0) {
+        sh1107_draw_hline(12, 115, 70, 1);
+    }
+
+    // Opção SALVAR na parte inferior
+    sh1107_draw_string(46, 92, "SALVAR", 1);
+    if (foco_opcoes == 1) {
+        sh1107_draw_hline(40, 88, 102, 1);
+    }
+
+    sh1107_draw_string(10, 116, "H:VOL  V:MOVER  BTN", 1);
     sh1107_show();
 }
 
@@ -81,25 +142,40 @@ void desenhar_tela_selecao(void) {
 
 void desenhar_tela_load(int segundos) {
     sh1107_clear();
-    sh1107_draw_string(28, 20, "GUITAR DOG", 1);
+    sh1107_draw_string(34, 20, "GUITAR DOG", 1);
     sh1107_draw_hline(20, 108, 32, 1);
 
     char titulo_carregando[24];
     sprintf(titulo_carregando, "FASE %d", fase_selecionada + 1);
-    sh1107_draw_string(38, 46, titulo_carregando, 1);
+    sh1107_draw_string(46, 46, titulo_carregando, 1);
+
+    if (modo_sandbox) {
+        sh1107_draw_string(28, 62, "MODO SANDBOX", 1);
+    } else {
+        sh1107_draw_string(31, 62, "MODO NORMAL", 1);
+    }
 
     char digito[2] = {'0' + segundos, '\0'};
-    sh1107_draw_string(60, 80, digito, 1);
+    sh1107_draw_string(61, 86, digito, 1);
     sh1107_show();
 }
 
 void desenhar_base_guitarra(void) {
     sh1107_clear();
 
+    // Bordas verticais das 4 pistas (x = 6, 34, 62, 90, 118)
     for (int i = 0; i < 5; i++) {
         sh1107_draw_vline(6 + (i * 28), 0, 127, 1);
     }
 
+    // Frets horizontais fixos ao longo do braço
+    for (int y = 24; y <= 96; y += 24) {
+        sh1107_draw_hline(6, 118, y, 1);
+    }
+    // Linha de referência da zona de acerto (logo acima dos 'O')
+    sh1107_draw_hline(6, 118, 108, 1);
+
+    // Cordas tracejadas e alvos
     for (int i = 0; i < 4; i++) {
         for (int y = 0; y < 108; y += 4) {
             sh1107_draw_pixel(corda_x[i], y, 1);
@@ -107,8 +183,10 @@ void desenhar_base_guitarra(void) {
         sh1107_draw_char(corda_x[i] - 2, Y_ALVO, 'O', 1);
     }
 
+    // Pontuação no canto superior esquerdo
     char txt_pts[16];
     sprintf(txt_pts, "%d", pontuacao);
+    sh1107_fill_rect(0, 0, (int)strlen(txt_pts) * 6 + 3, 11, 0);
     sh1107_draw_string(2, 2, txt_pts, 1);
 }
 
@@ -133,13 +211,7 @@ void desenhar_tela_pontuacao(void) {
 // ============================================================
 // MOTOR GENÉRICO DE EXECUÇÃO DE FASES
 // ============================================================
-// Mude para 0 quando quiser voltar a jogar normalmente com os sensores touch
-#define MODO_AUTOPLAY 1
-
-// ============================================================
-// MOTOR GENÉRICO DE EXECUÇÃO DE FASES
-// ============================================================
-void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t velocidade_tick_us) {
+void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t velocidade_tick_us, bool sandbox) {
     int pos_y[total_notas];
     bool julgada[total_notas];
     bool acertada[total_notas];
@@ -158,7 +230,7 @@ void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t ve
     timer_baixo_nivel_init(velocidade_tick_us);
 
     while (true) {
-#if !MODO_AUTOPLAY
+        // Leitura dos sensores touch (sempre ativa para permitir pontuar, e no Modo Normal aciona o buzzer)
         for (int c = 0; c < 4; c++) {
             bool toque_atual = touch_read(touch_pins[c]);
             if (toque_atual && !toque_anterior[c]) {
@@ -169,8 +241,10 @@ void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t ve
                             julgada[n] = true;
                             acertada[n] = true;
 
-                            buzzer_tocar_nota(partitura[n].freq);
-                            ticks_buzzer_restantes = partitura[n].duracao_ticks;
+                            if (!sandbox) {
+                                buzzer_tocar_nota(partitura[n].freq);
+                                ticks_buzzer_restantes = partitura[n].duracao_ticks;
+                            }
 
                             gpio_put(LED_RGB_G, 1);
                             gpio_put(LED_RGB_R, 0);
@@ -181,9 +255,6 @@ void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t ve
             }
             toque_anterior[c] = toque_atual;
         }
-#else
-        (void)toque_anterior; // Evita aviso de variável não utilizada no modo autoplay
-#endif
 
         if (tick_flag) {
             tick_flag = false;
@@ -207,21 +278,18 @@ void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t ve
                         if (pos_y[n] == -1) pos_y[n] = 0;
                         else pos_y[n] += PASSO_QUEDA;
 
-#if MODO_AUTOPLAY
-                        // Toca a nota sozinha assim que ela atinge a linha do alvo (Y_ALVO = 112)
-                        if (pos_y[n] == Y_ALVO && !julgada[n]) {
-                            julgada[n] = true;
-                            acertada[n] = true;
-
+                        // No Modo Sandbox, a música toca sozinha quando a nota cruza Y_ALVO
+                        if (sandbox && pos_y[n] == Y_ALVO) {
                             buzzer_tocar_nota(partitura[n].freq);
                             ticks_buzzer_restantes = partitura[n].duracao_ticks;
                             gpio_put(LED_RGB_G, 1);
                         }
-#endif
 
                         if (pos_y[n] > JANELA_MAX && !julgada[n]) {
                             julgada[n] = true;
-                            gpio_put(LED_RGB_R, 1);
+                            if (!sandbox) {
+                                gpio_put(LED_RGB_R, 1);
+                            }
                         }
                     }
                 }
@@ -258,6 +326,14 @@ void executar_jogo(const NotaMusical *partitura, size_t total_notas, uint32_t ve
 // ============================================================
 // CONFIGURAÇÃO E LAÇO DA MEF
 // ============================================================
+void aguardar_soltar_entrada(void) {
+    sleep_ms(50);
+    while (entrada_inicio_pressionada()) {
+        tight_loop_contents();
+    }
+    sleep_ms(50);
+}
+
 void configuracao(void) {
     bitdoglab_init_hardware();
     sh1107_init();
@@ -274,40 +350,135 @@ int main(void) {
     while (true) {
         switch (estado_mef) {
             case ESTADO_TELA_INICIAL:
-                desenhar_tela_inicial();
+            {
+                bool exibir_aviso = true;
+                int contador_pisca = 0;
+                desenhar_tela_inicial(exibir_aviso);
 
                 while (!entrada_inicio_pressionada()) {
-                    tight_loop_contents();
+                    sleep_ms(25);
+                    contador_pisca++;
+                    if (contador_pisca >= 16) { // Alterna a cada ~400 ms
+                        contador_pisca = 0;
+                        exibir_aviso = !exibir_aviso;
+                        desenhar_tela_inicial(exibir_aviso);
+                    }
                 }
 
-                sleep_ms(50);
-                while (entrada_inicio_pressionada()) {
-                    tight_loop_contents();
-                }
-
-                estado_mef = ESTADO_SELECAO_FASE;
+                aguardar_soltar_entrada();
+                estado_mef = ESTADO_MENU_PRINCIPAL;
                 break;
+            }
 
-case ESTADO_SELECAO_FASE:
+            case ESTADO_MENU_PRINCIPAL:
+            {
+                bool confirmou_menu = false;
+
+                while (!confirmou_menu) {
+                    desenhar_menu_principal();
+
+                    adc_select_input(0); // Canal 0 = VRy (Vertical)
+                    uint16_t raw_y = adc_read();
+
+                    if (raw_y < 1000) {
+                        menu_selecionado = (menu_selecionado - 1 + TOTAL_ITENS_MENU) % TOTAL_ITENS_MENU;
+                        sleep_ms(220);
+                    } else if (raw_y > 3000) {
+                        menu_selecionado = (menu_selecionado + 1) % TOTAL_ITENS_MENU;
+                        sleep_ms(220);
+                    }
+
+                    if (entrada_inicio_pressionada()) {
+                        aguardar_soltar_entrada();
+                        confirmou_menu = true;
+                    }
+                    sleep_ms(40);
+                }
+
+                if (menu_selecionado == 0) {
+                    modo_sandbox = false;
+                    estado_mef = ESTADO_SELECAO_FASE;
+                } else if (menu_selecionado == 1) {
+                    modo_sandbox = true;
+                    estado_mef = ESTADO_SELECAO_FASE;
+                } else {
+                    estado_mef = ESTADO_OPCOES;
+                }
+                break;
+            }
+
+            case ESTADO_OPCOES:
+            {
+                uint8_t volume_Original = buzzer_get_volume();
+                uint8_t volume_temp = volume_Original;
+                int foco_opcoes = 0; // 0 = Barra de Volume | 1 = Botão Salvar
+                bool salvou = false;
+
+                while (!salvou) {
+                    desenhar_tela_opcoes(volume_temp, foco_opcoes);
+
+                    adc_select_input(0);
+                    uint16_t raw_y = adc_read();
+                    adc_select_input(1);
+                    uint16_t raw_x = adc_read();
+
+                    // Movimento vertical: alterna entre a barra de volume (0) e a opção SALVAR (1)
+                    if (raw_y > 3000 && foco_opcoes == 0) {
+                        foco_opcoes = 1;
+                        sleep_ms(220);
+                    } else if (raw_y < 1000 && foco_opcoes == 1) {
+                        foco_opcoes = 0;
+                        sleep_ms(220);
+                    }
+                    // Movimento horizontal na barra de volume: ajusta de 10 em 10%
+                    else if (foco_opcoes == 0) {
+                        if (raw_x > 3000 && volume_temp >= 10) { // Esquerda diminui
+                            volume_temp -= 10;
+                            buzzer_set_volume(volume_temp);
+                            buzzer_tocar_nota(NOTA_LA4);
+                            sleep_ms(60);
+                            buzzer_parar();
+                            sleep_ms(140);
+                        } else if (raw_x < 1000 && volume_temp <= 90) { // Direita aumenta
+                            volume_temp += 10;
+                            buzzer_set_volume(volume_temp);
+                            buzzer_tocar_nota(NOTA_LA4);
+                            sleep_ms(60);
+                            buzzer_parar();
+                            sleep_ms(140);
+                        }
+                    }
+
+                    // Ao apertar qualquer botão sobre a opção SALVAR, aplica o volume e volta ao menu
+                    if (foco_opcoes == 1 && entrada_inicio_pressionada()) {
+                        aguardar_soltar_entrada();
+                        buzzer_set_volume(volume_temp);
+                        salvou = true;
+                    }
+                    sleep_ms(40);
+                }
+
+                estado_mef = ESTADO_MENU_PRINCIPAL;
+                break;
+            }
+
+            case ESTADO_SELECAO_FASE:
             {
                 bool selecionou = false;
 
                 while (!selecionou) {
                     desenhar_tela_selecao();
 
-                    // Leitura do eixo Vertical (GPIO26 = Canal 0)
                     adc_select_input(0);
                     uint16_t raw_y = adc_read();
 
-                    // Leitura do eixo Horizontal (GPIO27 = Canal 1)
                     adc_select_input(1);
                     uint16_t raw_x = adc_read();
 
                     int total_paginas = (TOTAL_FASES + 2) / 3;
-                    int pagina = fase_selecionada / 3; // 0 (1..3), 1 (4..6), 2 (7..9)...
-                    int linha  = fase_selecionada % 3; // 0, 1 ou 2
+                    int pagina = fase_selecionada / 3;
+                    int linha  = fase_selecionada % 3;
 
-                    // Movimento vertical: navega entre as 3 fases da página atual
                     if (raw_y < 1000) {
                         linha = (linha - 1 + 3) % 3;
                         fase_selecionada = (pagina * 3) + linha;
@@ -322,9 +493,7 @@ case ESTADO_SELECAO_FASE:
                             fase_selecionada = pagina * 3;
                         }
                         sleep_ms(250);
-                    }
-                    // Movimento horizontal: Esquerda (> 3000) volta página | Direita (< 1000) avança página
-                    else if (raw_x > 3000) {
+                    } else if (raw_x > 3000) {
                         pagina = (pagina - 1 + total_paginas) % total_paginas;
                         fase_selecionada = (pagina * 3) + linha;
                         if (fase_selecionada >= TOTAL_FASES) {
@@ -340,12 +509,8 @@ case ESTADO_SELECAO_FASE:
                         sleep_ms(250);
                     }
 
-                    // Seleção por QUALQUER botão físico (A, B ou C) ou sensor TOUCH capacitivo
                     if (entrada_inicio_pressionada()) {
-                        sleep_ms(50);
-                        while (entrada_inicio_pressionada()) {
-                            tight_loop_contents();
-                        }
+                        aguardar_soltar_entrada();
                         selecionou = true;
                     }
                     sleep_ms(50);
@@ -369,11 +534,11 @@ case ESTADO_SELECAO_FASE:
                 break;
 
             case ESTADO_TELA_JOGO:
-                // Executa diretamente a fase selecionada a partir da tabela em musicas.h
                 executar_jogo(
                     fases[fase_selecionada].partitura,
                     fases[fase_selecionada].total_notas,
-                    fases[fase_selecionada].velocidade_tick_us
+                    fases[fase_selecionada].velocidade_tick_us,
+                    modo_sandbox
                 );
 
                 if (pontuacao > recorde) {
@@ -387,7 +552,7 @@ case ESTADO_SELECAO_FASE:
             case ESTADO_TELA_PONTUACAO:
                 desenhar_tela_pontuacao();
                 sleep_ms(4000);
-                estado_mef = ESTADO_TELA_INICIAL;
+                estado_mef = ESTADO_MENU_PRINCIPAL;
                 break;
         }
     }
